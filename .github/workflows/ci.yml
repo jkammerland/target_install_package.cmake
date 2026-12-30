@@ -166,6 +166,21 @@ jobs:
       - name: Setup MSVC Developer Command Prompt
         uses: ilammy/msvc-dev-cmd@v1
 
+      # The VS 2026 STL requires Clang 22+, while the image also ships LLVM 20.
+      - name: Stage matching clang-cl and module scanner
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'LLVM-22.1.8-win64.exe'
+          $llvm = Join-Path $env:RUNNER_TEMP 'llvm-22.1.8'
+          Invoke-WebRequest 'https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c') {
+            throw 'Unexpected LLVM archive digest'
+          }
+
+          7z x $archive "-o$llvm" -y -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'LLVM extraction failed' }
+          "$llvm\bin" >> $env:GITHUB_PATH
+
       - name: Bootstrap exact CMake and Ninja
         shell: bash
         run: |
@@ -179,7 +194,8 @@ jobs:
           # Bootstrap adds CMake through GITHUB_PATH; confirm later steps resolve that copy on Windows.
           command -v cmake
           [[ "$(cmake --version | awk 'NR == 1 { print $3 }')" == 4.5.0 ]]
-          clang-cl --version
+          clang-cl --version | grep -F 'clang version 22.1.8'
+          clang-scan-deps --version | grep -F '22.1.8'
           cmake -S examples/cxx-modules -B build/clang-cl-modules -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-cl \
