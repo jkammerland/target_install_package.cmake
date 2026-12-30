@@ -2776,6 +2776,7 @@ function(finalize_package)
 
   # Install each target separately with its own components
   set(_tip_export_has_source_sets FALSE)
+  set(_tip_module_export_args "")
   foreach(TARGET_NAME ${TARGETS})
     set(_tip_target_prefix "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}")
     foreach(_tip_destination IN ITEMS INCLUDE_DESTINATION MODULE_DESTINATION SOURCE_DESTINATION)
@@ -3006,6 +3007,7 @@ function(finalize_package)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
       get_target_property(TARGET_INTERFACE_MODULE_SETS ${TARGET_NAME} INTERFACE_CXX_MODULE_SETS)
       if(TARGET_INTERFACE_MODULE_SETS)
+        set(_tip_module_export_args CXX_MODULES_DIRECTORY "${ARG_EXPORT_NAME}-modules")
         foreach(CURRENT_MODULE_SET_NAME ${TARGET_INTERFACE_MODULE_SETS})
           list(
             APPEND
@@ -3167,6 +3169,7 @@ function(finalize_package)
     install(
       EXPORT ${ARG_EXPORT_NAME}
       FILE ${ARG_EXPORT_NAME}Targets.cmake
+      ${_tip_module_export_args}
       NAMESPACE "${NAMESPACE}"
       DESTINATION ${CMAKE_CONFIG_DESTINATION}
       COMPONENT "${_tip_config_component}")
