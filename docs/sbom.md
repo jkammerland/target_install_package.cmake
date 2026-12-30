@@ -6,6 +6,12 @@ A Software Bill of Materials is a machine-readable inventory of what a package c
 
 The repository dogfoods this path for tagged releases. The self-release package exports an SPDX SBOM for the installed CMake module tree, includes the inlined helper modules as interface components, and publishes a signed sidecar named `target_install_package-<version>-cmake.spdx.json`.
 
+## Project-wide generation
+
+With CMake 4.5+, configure with `-DCMAKE_INSTALL_SBOM_FORMATS=spdx` and perform a full install. CMake generates a document under `<libdir>/sbom/<export-name>` for each export without an explicit SBOM rule. For example, a Release install of the `Math` export produces `Math-Release.spdx.json`. A component-only install of `Development` omits this automatic document.
+
+Use the explicit `SBOM` option for a custom destination or metadata. CMake skips automatic generation for that export.
+
 ## Basic Example
 
 ```cmake
