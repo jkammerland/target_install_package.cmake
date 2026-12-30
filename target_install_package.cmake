@@ -3035,7 +3035,9 @@ function(finalize_package)
        AND NOT TARGET_DISABLE_RPATH)
       get_target_property(TARGET_TYPE ${TARGET_NAME} TYPE)
 
-      if(TARGET_TYPE STREQUAL "EXECUTABLE" OR TARGET_TYPE STREQUAL "SHARED_LIBRARY")
+      if(TARGET_TYPE STREQUAL "EXECUTABLE"
+         OR TARGET_TYPE STREQUAL "SHARED_LIBRARY"
+         OR TARGET_TYPE STREQUAL "MODULE_LIBRARY")
         # Check if RPATH is already configured
         get_target_property(TARGET_RPATH ${TARGET_NAME} INSTALL_RPATH)
 

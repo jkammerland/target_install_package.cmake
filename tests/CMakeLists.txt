@@ -638,3 +638,7 @@ if(NOT CMAKE_CONFIGURATION_TYPES)
   _tip_install_check(noconfig)
 endif()
 _tip_install_check(quoted)
+
+if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+  _tip_install_check(plugin)
+endif()

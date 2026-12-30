@@ -12,10 +12,10 @@ By default, `target_install_package` sets platform-appropriate RPATH entries:
 
 - **Linux**:
   - Executables: layout-relative lookup from `CMAKE_INSTALL_BINDIR` to `CMAKE_INSTALL_LIBDIR`, plus `$ORIGIN` for same-directory runtime files
-  - Shared libraries: `$ORIGIN` so colocated shared-library dependencies resolve
+  - Shared libraries and plugins: `$ORIGIN` so colocated shared-library dependencies resolve
 - **macOS**: 
   - Executables: layout-relative lookup from `CMAKE_INSTALL_BINDIR` to `CMAKE_INSTALL_LIBDIR`, plus `@executable_path`
-  - Shared libraries: `@loader_path`
+  - Shared libraries and plugins: `@loader_path`
 - **Windows**: No RPATH (uses different DLL discovery mechanisms)
 
 ### Target Types Supported
@@ -23,6 +23,7 @@ By default, `target_install_package` sets platform-appropriate RPATH entries:
 RPATH is automatically configured for:
 - `EXECUTABLE` targets
 - `SHARED_LIBRARY` targets
+- `MODULE_LIBRARY` plugins
 
 Interface libraries and static libraries are automatically excluded.
 
