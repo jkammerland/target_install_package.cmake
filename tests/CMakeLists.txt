@@ -628,3 +628,12 @@ if(target_install_package_BUILD_PROOF_TESTS AND UNIX)
   add_test(NAME proof_registered_runtime_paths COMMAND ${CMAKE_COMMAND} ${_tip_proof_common_args} -P "${_tip_proof_script_dir}/proof_registered_runtime_paths_test.cmake")
   set_tests_properties(proof_registered_runtime_paths PROPERTIES LABELS "proof;review;registration;rpath")
 endif()
+
+# Run isolated producer and consumer builds with the parent toolchain.
+function(_tip_install_check name)
+  add_test(NAME "install_check_${name}" COMMAND "${CMAKE_COMMAND}" ${_tip_layout_test_common_args} "-DCASE=${name}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/install_check.cmake")
+endfunction()
+
+if(NOT CMAKE_CONFIGURATION_TYPES)
+  _tip_install_check(noconfig)
+endif()
