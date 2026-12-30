@@ -2348,6 +2348,59 @@ function(_build_component_args VAR_PREFIX COMPONENT_PREFIX COMPONENT_TYPE)
       PARENT_SCOPE)
 endfunction()
 
+function(_tip_install_additional_files EXPORT_PROPERTY_PREFIX TARGET_NAME TARGET_DEV_COMPONENT_ARGS)
+  # Install additional files associated with this target
+  get_property(TARGET_ADDITIONAL_FILES GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES")
+  if(TARGET_ADDITIONAL_FILES)
+    get_property(TARGET_ADDITIONAL_FILES_DESTINATION GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_DESTINATION")
+    get_property(TARGET_ADDITIONAL_FILES_SOURCE_DIR GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_SOURCE_DIR")
+    get_property(TARGET_ADDITIONAL_FILES_COMPONENTS GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_COMPONENTS")
+
+    if(NOT TARGET_ADDITIONAL_FILES_DESTINATION)
+      # Install to the install prefix root by default Using '.' ensures DESTINATION resolves to ${CMAKE_INSTALL_PREFIX}
+      set(TARGET_ADDITIONAL_FILES_DESTINATION ".")
+    endif()
+    if(NOT TARGET_ADDITIONAL_FILES_SOURCE_DIR)
+      get_target_property(TARGET_ADDITIONAL_FILES_SOURCE_DIR ${TARGET_NAME} SOURCE_DIR)
+      if(NOT TARGET_ADDITIONAL_FILES_SOURCE_DIR)
+        set(TARGET_ADDITIONAL_FILES_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+      endif()
+    endif()
+
+    foreach(FILE_PATH IN LISTS TARGET_ADDITIONAL_FILES)
+      cmake_path(
+        ABSOLUTE_PATH
+        FILE_PATH
+        BASE_DIRECTORY
+        "${TARGET_ADDITIONAL_FILES_SOURCE_DIR}"
+        NORMALIZE
+        OUTPUT_VARIABLE
+        SRC_FILE_PATH)
+
+      if(NOT EXISTS "${SRC_FILE_PATH}")
+        project_log(FATAL_ERROR "  Additional file to install not found for '${TARGET_NAME}': ${SRC_FILE_PATH}")
+      endif()
+
+      set(TARGET_ADDITIONAL_FILES_DEST_PATH "${TARGET_ADDITIONAL_FILES_DESTINATION}")
+
+      if(TARGET_ADDITIONAL_FILES_COMPONENTS)
+        foreach(_tip_additional_file_component IN LISTS TARGET_ADDITIONAL_FILES_COMPONENTS)
+          install(
+            FILES "${SRC_FILE_PATH}"
+            DESTINATION "${TARGET_ADDITIONAL_FILES_DEST_PATH}"
+            COMPONENT "${_tip_additional_file_component}")
+        endforeach()
+      else()
+        install(
+          FILES "${SRC_FILE_PATH}"
+          DESTINATION "${TARGET_ADDITIONAL_FILES_DEST_PATH}"
+          ${TARGET_DEV_COMPONENT_ARGS})
+      endif()
+      project_log(DEBUG "  Installing additional file for '${TARGET_NAME}': ${SRC_FILE_PATH} -> ${TARGET_ADDITIONAL_FILES_DEST_PATH}")
+    endforeach()
+  endif()
+endfunction()
+
 # Resolve the same configuration prefix for artifact installation and runtime lookup.
 function(_tip_install_configuration_prefix OUT_VAR TARGET_NAME)
   get_target_property(_tip_layout ${TARGET_NAME} TARGET_INSTALL_PACKAGE_LAYOUT)
@@ -3101,56 +3154,7 @@ function(finalize_package)
     # Execute single install with prefix-based component names
     install(${INSTALL_ARGS})
 
-    # Install additional files associated with this target
-    get_property(TARGET_ADDITIONAL_FILES GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES")
-    if(TARGET_ADDITIONAL_FILES)
-      get_property(TARGET_ADDITIONAL_FILES_DESTINATION GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_DESTINATION")
-      get_property(TARGET_ADDITIONAL_FILES_SOURCE_DIR GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_SOURCE_DIR")
-      get_property(TARGET_ADDITIONAL_FILES_COMPONENTS GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_COMPONENTS")
-
-      if(NOT TARGET_ADDITIONAL_FILES_DESTINATION)
-        # Install to the install prefix root by default Using '.' ensures DESTINATION resolves to ${CMAKE_INSTALL_PREFIX}
-        set(TARGET_ADDITIONAL_FILES_DESTINATION ".")
-      endif()
-      if(NOT TARGET_ADDITIONAL_FILES_SOURCE_DIR)
-        get_target_property(TARGET_ADDITIONAL_FILES_SOURCE_DIR ${TARGET_NAME} SOURCE_DIR)
-        if(NOT TARGET_ADDITIONAL_FILES_SOURCE_DIR)
-          set(TARGET_ADDITIONAL_FILES_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-        endif()
-      endif()
-
-      foreach(FILE_PATH IN LISTS TARGET_ADDITIONAL_FILES)
-        cmake_path(
-          ABSOLUTE_PATH
-          FILE_PATH
-          BASE_DIRECTORY
-          "${TARGET_ADDITIONAL_FILES_SOURCE_DIR}"
-          NORMALIZE
-          OUTPUT_VARIABLE
-          SRC_FILE_PATH)
-
-        if(NOT EXISTS "${SRC_FILE_PATH}")
-          project_log(FATAL_ERROR "  Additional file to install not found for '${TARGET_NAME}': ${SRC_FILE_PATH}")
-        endif()
-
-        set(TARGET_ADDITIONAL_FILES_DEST_PATH "${TARGET_ADDITIONAL_FILES_DESTINATION}")
-
-        if(TARGET_ADDITIONAL_FILES_COMPONENTS)
-          foreach(_tip_additional_file_component IN LISTS TARGET_ADDITIONAL_FILES_COMPONENTS)
-            install(
-              FILES "${SRC_FILE_PATH}"
-              DESTINATION "${TARGET_ADDITIONAL_FILES_DEST_PATH}"
-              COMPONENT "${_tip_additional_file_component}")
-          endforeach()
-        else()
-          install(
-            FILES "${SRC_FILE_PATH}"
-            DESTINATION "${TARGET_ADDITIONAL_FILES_DEST_PATH}"
-            ${TARGET_DEV_COMPONENT_ARGS})
-        endif()
-        project_log(DEBUG "  Installing additional file for '${TARGET_NAME}': ${SRC_FILE_PATH} -> ${TARGET_ADDITIONAL_FILES_DEST_PATH}")
-      endforeach()
-    endif()
+    _tip_install_additional_files("${EXPORT_PROPERTY_PREFIX}" "${TARGET_NAME}" "${TARGET_DEV_COMPONENT_ARGS}")
   endforeach()
 
   # Install CMake package metadata with the shared SDK component for this export.
