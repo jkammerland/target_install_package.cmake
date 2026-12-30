@@ -650,3 +650,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28
    AND CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS)
   _tip_install_check(modules)
 endif()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5 AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles|FASTBuild")
+  _tip_install_check(prepare)
+endif()

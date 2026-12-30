@@ -25,13 +25,32 @@ Consumers use `find_package(Math CONFIG REQUIRED)` and link `Math::core`. The fi
 | `LAYOUT fhs\|split_debug\|split_all` | `TIP_INSTALL_LAYOUT`, otherwise `fhs`. See [install directories](../default_install_dirs.md). |
 | `DISABLE_RPATH` | Flag, off by default. Disables automatic relocatable RPATH configuration. |
 | `ADDITIONAL_TARGETS targets...` | Additional targets in this export, with their own artifact types. |
-| `ADDITIONAL_FILES files...` | Extra files relative to the calling source directory; nonexistent files fail configuration. |
+| `ADDITIONAL_FILES files...` | Extra files relative to the calling source directory; files must exist at configure time unless build dependencies are supplied. |
+| `ADDITIONAL_FILES_BUILD_DEPENDS targets-or-files...` | CMake 4.5+. Prerequisites for preparing every additional file in this call. |
 | `ADDITIONAL_FILES_DESTINATION dir` | `.` relative to the installation prefix. |
 | `ADDITIONAL_FILES_COMPONENTS names...` | `Development`. Install extra files into the listed components. |
 
 Executable/DLL and library destinations use the calling directory's `CMAKE_INSTALL_BINDIR` and `CMAKE_INSTALL_LIBDIR`. Keep destinations relative to the installation prefix for relocation. Public/interface header file sets preserve structure; legacy header properties install into the include destination.
 
 On Linux/macOS, automatic RPATH follows registered shared-library dependencies through direct target names, aliases, and static/interface targets, using their installation directories and layouts. It handles `LINK_ONLY`, `BUILD_INTERFACE`, `TARGET_NAME_IF_EXISTS`, and `CONFIG`/`NOT:CONFIG` conditions. Other link generator expressions produce a diagnostic; set the target's `INSTALL_RPATH` explicitly when those dependencies use custom installation directories. Explicit target or global install RPATH settings are preserved.
+
+### Preparing generated files
+
+With CMake 4.5 and the Ninja, Makefile or FASTBuild generators, prepare a component before installing it. For example, given a build target named `generate_assets` that writes `assets.pak` in the current binary directory, register its output with an existing application.
+
+```cmake
+target_install_package(my_app
+  ADDITIONAL_FILES "${CMAKE_CURRENT_BINARY_DIR}/assets.pak"
+  ADDITIONAL_FILES_BUILD_DEPENDS generate_assets
+  ADDITIONAL_FILES_COMPONENTS Assets)
+```
+
+```sh
+cmake --build build --target install_prep/Assets
+cmake --install build --component Assets --prefix "$PWD/stage"
+```
+
+Only absolute paths inside the build tree may be missing at configure time with this option. Relative file prerequisites resolve from the calling source directory. The install step requires the files to exist. If preparation targets are disabled or unavailable, build the prerequisites explicitly.
 
 ## Export settings
 

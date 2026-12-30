@@ -66,6 +66,7 @@ endif()
 #     COMPONENT <component>
 #     DEBUG_POSTFIX <postfix>
 #     ADDITIONAL_FILES <files...>
+#     ADDITIONAL_FILES_BUILD_DEPENDS <targets-or-files...>
 #     ADDITIONAL_FILES_DESTINATION <dest>
 #     ADDITIONAL_FILES_COMPONENTS <components...>
 #     ADDITIONAL_TARGETS <targets...>
@@ -1261,6 +1262,7 @@ endfunction()
 #     COMPONENT <component>
 #     DEBUG_POSTFIX <postfix>
 #     ADDITIONAL_FILES <files...>
+#     ADDITIONAL_FILES_BUILD_DEPENDS <targets-or-files...>
 #     ADDITIONAL_FILES_DESTINATION <dest>
 #     ADDITIONAL_TARGETS <targets...>
 #     PUBLIC_DEPENDENCIES <deps...>
@@ -1393,6 +1395,7 @@ function(target_prepare_package _tip_target_name)
   set(multiValueArgs
       ADDITIONAL_FILES
       ADDITIONAL_FILES_COMPONENTS
+      ADDITIONAL_FILES_BUILD_DEPENDS
       ADDITIONAL_TARGETS
       PUBLIC_DEPENDENCIES
       INCLUDE_ON_FIND_PACKAGE
@@ -2079,13 +2082,18 @@ function(target_prepare_package _tip_target_name)
   endif()
 
   # Store lists
+  if(DEFINED ARG_ADDITIONAL_FILES_BUILD_DEPENDS)
+    if(CMAKE_VERSION VERSION_LESS 4.5 OR NOT ARG_ADDITIONAL_FILES)
+      project_log(FATAL_ERROR "ADDITIONAL_FILES_BUILD_DEPENDS requires CMake 4.5 or newer and ADDITIONAL_FILES.")
+    endif()
+  endif()
+
   if(ARG_ADDITIONAL_FILES)
+    set_property(GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_FILE_DEPENDS" "${ARG_ADDITIONAL_FILES_BUILD_DEPENDS}")
     set_property(GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES" "${ARG_ADDITIONAL_FILES}")
     set_property(GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_DESTINATION" "${ARG_ADDITIONAL_FILES_DESTINATION}")
     set_property(GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_SOURCE_DIR" "${CMAKE_CURRENT_SOURCE_DIR}")
-    if(ARG_ADDITIONAL_FILES_COMPONENTS)
-      set_property(GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_COMPONENTS" "${ARG_ADDITIONAL_FILES_COMPONENTS}")
-    endif()
+    set_property(GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_ADDITIONAL_FILES_COMPONENTS" "${ARG_ADDITIONAL_FILES_COMPONENTS}")
   elseif(ARG_ADDITIONAL_FILES_COMPONENTS)
     project_log(FATAL_ERROR "ADDITIONAL_FILES_COMPONENTS requires ADDITIONAL_FILES for target '${TARGET_NAME}'.")
   endif()
@@ -2367,6 +2375,20 @@ function(_tip_install_additional_files EXPORT_PROPERTY_PREFIX TARGET_NAME TARGET
       endif()
     endif()
 
+    # Explicit prerequisites allow the payload to be produced at build time.
+    get_property(dependencies GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_FILE_DEPENDS")
+    set(build_args "")
+    if(NOT "${dependencies}" STREQUAL "")
+      set(build_args BUILD_DEPENDS)
+      foreach(dependency IN LISTS dependencies)
+        # Deferred install rules run at the root, so restore the registering directory.
+        if(NOT TARGET "${dependency}" AND NOT dependency MATCHES "\\$<")
+          cmake_path(ABSOLUTE_PATH dependency BASE_DIRECTORY "${TARGET_ADDITIONAL_FILES_SOURCE_DIR}" NORMALIZE)
+        endif()
+        list(APPEND build_args "${dependency}")
+      endforeach()
+    endif()
+
     foreach(FILE_PATH IN LISTS TARGET_ADDITIONAL_FILES)
       cmake_path(
         ABSOLUTE_PATH
@@ -2377,7 +2399,13 @@ function(_tip_install_additional_files EXPORT_PROPERTY_PREFIX TARGET_NAME TARGET
         OUTPUT_VARIABLE
         SRC_FILE_PATH)
 
-      if(NOT EXISTS "${SRC_FILE_PATH}")
+      # Only explicitly named build outputs can be absent at configure time.
+      cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${SRC_FILE_PATH}" NORMALIZE in_build_tree)
+      if(NOT EXISTS "${SRC_FILE_PATH}"
+         AND NOT
+             (build_args
+              AND in_build_tree
+              AND IS_ABSOLUTE "${FILE_PATH}"))
         project_log(FATAL_ERROR "  Additional file to install not found for '${TARGET_NAME}': ${SRC_FILE_PATH}")
       endif()
 
@@ -2388,13 +2416,14 @@ function(_tip_install_additional_files EXPORT_PROPERTY_PREFIX TARGET_NAME TARGET
           install(
             FILES "${SRC_FILE_PATH}"
             DESTINATION "${TARGET_ADDITIONAL_FILES_DEST_PATH}"
-            COMPONENT "${_tip_additional_file_component}")
+            COMPONENT "${_tip_additional_file_component}"
+            ${build_args})
         endforeach()
       else()
         install(
           FILES "${SRC_FILE_PATH}"
           DESTINATION "${TARGET_ADDITIONAL_FILES_DEST_PATH}"
-          ${TARGET_DEV_COMPONENT_ARGS})
+          ${TARGET_DEV_COMPONENT_ARGS} ${build_args})
       endif()
       project_log(DEBUG "  Installing additional file for '${TARGET_NAME}': ${SRC_FILE_PATH} -> ${TARGET_ADDITIONAL_FILES_DEST_PATH}")
     endforeach()
