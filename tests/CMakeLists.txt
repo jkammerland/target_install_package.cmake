@@ -664,3 +664,7 @@ endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
   _tip_install_check(automatic_sbom)
 endif()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.31)
+  _tip_install_check(parallel)
+endif()

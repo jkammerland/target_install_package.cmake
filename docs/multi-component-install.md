@@ -20,3 +20,9 @@ cmake --install build --component Runtime --prefix "$PWD/stage" &&
 ```
 
 This is a direct `cmake --install` feature. CPack component selection remains configured through `export_cpack()`.
+
+## Installing independent subdirectories in parallel
+
+On CMake 3.31+, the top-level producer can set `set_property(GLOBAL PROPERTY INSTALL_PARALLEL ON)` before adding subdirectories. After building, run `cmake --install build --parallel 2 --component Development --prefix "$PWD/stage"`.
+
+CMake can run install scripts from different directories in any order. Keep destinations distinct and avoid reading files that another directory installs. Shared package exports finalize in the top-level directory, so independent subdirectory rules provide the opportunity for parallelism. On CMake versions before 4.5, use serial installation when you need reliable failure reporting.
