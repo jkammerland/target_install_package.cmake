@@ -10,7 +10,7 @@ target_link_libraries(game PRIVATE engine)
 target_deploy_package(game COMPONENT Deploy)
 ```
 
-Build first and explicitly select the deployment component.
+Call `target_deploy_package()` in the same directory as `add_executable()` so it can resolve directory-scoped imported targets. Build first and explicitly select the deployment component.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

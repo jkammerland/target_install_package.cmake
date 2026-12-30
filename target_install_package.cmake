@@ -253,6 +253,12 @@ function(target_deploy_package executable)
     message(FATAL_ERROR "Deployment requires a local non-bundle executable, got '${executable}'.")
   endif()
 
+  # Only the defining directory can see all of its local imported dependencies.
+  get_target_property(owner "${executable}" BINARY_DIR)
+  if(NOT owner STREQUAL CMAKE_CURRENT_BINARY_DIR)
+    message(FATAL_ERROR "Call target_deploy_package in the directory that defines '${executable}' so directory-scoped imports are visible.")
+  endif()
+
   # Reserve names before generating install rules so registration order is immaterial.
   get_property(names GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
   if(deploy_COMPONENT IN_LIST names)
