@@ -660,3 +660,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5
    AND (UNIX OR WIN32))
   _tip_install_check(deploy)
 endif()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
+  _tip_install_check(automatic_sbom)
+endif()
