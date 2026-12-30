@@ -226,6 +226,234 @@ function(target_install_package _tip_target_name)
   # ~~~
 endfunction(target_install_package)
 
+# Register a standalone runtime component independently of any SDK export.
+function(target_deploy_package executable)
+  cmake_parse_arguments(PARSE_ARGV 1 deploy "" "COMPONENT" "")
+  if(CMAKE_VERSION VERSION_LESS 4.5)
+    message(FATAL_ERROR "target_deploy_package requires CMake 4.5 or newer.")
+  endif()
+  if(NOT ARGC EQUAL 3
+     OR NOT ARGV1 STREQUAL "COMPONENT"
+     OR NOT deploy_COMPONENT
+     OR deploy_COMPONENT MATCHES ";")
+    message(FATAL_ERROR "Expected target_deploy_package(<executable> COMPONENT <name>).")
+  endif()
+  if(NOT TARGET "${executable}")
+    message(FATAL_ERROR "Unknown deployment executable '${executable}'.")
+  endif()
+
+  get_target_property(kind "${executable}" TYPE)
+  get_target_property(imported "${executable}" IMPORTED)
+  get_target_property(alias "${executable}" ALIASED_TARGET)
+  get_target_property(bundle "${executable}" MACOSX_BUNDLE)
+  if(NOT kind STREQUAL "EXECUTABLE"
+     OR imported
+     OR alias
+     OR bundle)
+    message(FATAL_ERROR "Deployment requires a local non-bundle executable, got '${executable}'.")
+  endif()
+
+  # Only the defining directory can see all of its local imported dependencies.
+  get_target_property(owner "${executable}" BINARY_DIR)
+  if(NOT owner STREQUAL CMAKE_CURRENT_BINARY_DIR)
+    message(FATAL_ERROR "Call target_deploy_package in the directory that defines '${executable}' so directory-scoped imports are visible.")
+  endif()
+
+  # Reserve names before generating install rules so registration order is immaterial.
+  get_property(names GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
+  if(deploy_COMPONENT IN_LIST names)
+    message(FATAL_ERROR "Duplicate deployment component '${deploy_COMPONENT}'.")
+  endif()
+  if(NOT names)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _tip_finalize_deployments)
+  endif()
+
+  # Non-global imported targets are visible only in the registering directory.
+  if(UNIX AND NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    get_property(
+      scheduled
+      DIRECTORY
+      PROPERTY _TIP_LOCAL_DEPLOYMENTS
+      SET)
+    if(NOT scheduled)
+      cmake_language(DEFER CALL _tip_capture_deploy_links)
+    endif()
+    set_property(
+      DIRECTORY
+      APPEND
+      PROPERTY _TIP_LOCAL_DEPLOYMENTS "${deploy_COMPONENT}")
+  endif()
+
+  set_property(GLOBAL APPEND PROPERTY _TIP_DEPLOYMENT_COMPONENTS "${deploy_COMPONENT}")
+  set_property(GLOBAL PROPERTY "_TIP_DEPLOY_${deploy_COMPONENT}_TARGET" "${executable}")
+  foreach(dir IN ITEMS BINDIR LIBDIR)
+    if(IS_ABSOLUTE "${CMAKE_INSTALL_${dir}}")
+      message(FATAL_ERROR "Deployment requires relative CMAKE_INSTALL_${dir}.")
+    endif()
+    set_property(GLOBAL PROPERTY "_TIP_DEPLOY_${deploy_COMPONENT}_${dir}" "${CMAKE_INSTALL_${dir}}")
+  endforeach()
+endfunction()
+
+function(_tip_capture_deploy_links)
+  get_property(
+    names
+    DIRECTORY
+    PROPERTY _TIP_LOCAL_DEPLOYMENTS)
+  foreach(component IN LISTS names)
+    get_property(app GLOBAL PROPERTY "_TIP_DEPLOY_${component}_TARGET")
+    if(CMAKE_CONFIGURATION_TYPES)
+      foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        _tip_collect_deploy_links("${app}" "${component}" "${config}")
+      endforeach()
+    else()
+      _tip_collect_deploy_links("${app}" "${component}" "${CMAKE_BUILD_TYPE}")
+    endif()
+  endforeach()
+endfunction()
+
+function(_tip_collect_deploy_links app component config)
+  set(pending "${app}")
+  set(visited "")
+  set(libraries "")
+  while(NOT "${pending}" STREQUAL "")
+    list(POP_FRONT pending item)
+    get_target_property(alias "${item}" ALIASED_TARGET)
+    if(alias)
+      set(item "${alias}")
+    endif()
+    if(item IN_LIST visited)
+      continue()
+    endif()
+    list(APPEND visited "${item}")
+
+    get_target_property(kind "${item}" TYPE)
+    get_target_property(imported "${item}" IMPORTED)
+    if(kind STREQUAL "SHARED_LIBRARY" AND NOT imported)
+      get_target_property(framework "${item}" FRAMEWORK)
+      if(framework)
+        message(FATAL_ERROR "Deployment of macOS framework '${item}' requires explicit framework packaging.")
+      endif()
+      list(APPEND libraries "${item}")
+    endif()
+
+    # Follow concrete link edges for loader setup. CMake handles collection.
+    set(links "")
+    foreach(property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES INTERFACE_LINK_LIBRARIES_DIRECT)
+      get_property(
+        edges
+        TARGET "${item}"
+        PROPERTY "${property}")
+      list(APPEND links ${edges})
+    endforeach()
+    foreach(link IN LISTS links)
+      _tip_link_target_for_configuration(next unresolved "${link}" "${config}")
+      if(TARGET "${next}")
+        list(APPEND pending "${next}")
+      elseif(unresolved)
+        message(WARNING "Cannot infer loader paths through '${link}' on '${item}'. Verify deployed library lookup.")
+      endif()
+    endforeach()
+  endwhile()
+  set_property(GLOBAL PROPERTY "_TIP_DEPLOY_${component}_LIBS_${config}" "${libraries}")
+endfunction()
+
+# Only extend paths owned by this module. Producer overrides also apply to deployment.
+function(_tip_deploy_rpath item entry)
+  get_target_property(path "${item}" INSTALL_RPATH)
+  get_target_property(disabled "${item}" TARGET_INSTALL_PACKAGE_DISABLE_RPATH)
+  get_property(
+    computed
+    TARGET "${item}"
+    PROPERTY TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS)
+  if(NOT disabled AND (NOT path OR computed))
+    list(APPEND computed "${entry}")
+    list(REMOVE_DUPLICATES computed)
+    set_target_properties("${item}" PROPERTIES INSTALL_RPATH "${computed}" TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS "${computed}")
+  endif()
+endfunction()
+
+function(_tip_deploy_library_paths app component libdir config origin)
+  set(key "_TIP_DEPLOY_${component}_LIBS_${config}")
+  get_property(
+    captured GLOBAL
+    PROPERTY "${key}"
+    SET)
+  if(NOT captured)
+    _tip_collect_deploy_links("${app}" "${component}" "${config}")
+  endif()
+  get_property(libraries GLOBAL PROPERTY "${key}")
+  set(config_args "")
+  if(CMAKE_CONFIGURATION_TYPES)
+    set(config_args CONFIGURATIONS "${config}")
+  endif()
+
+  foreach(item IN LISTS libraries)
+    _tip_deploy_rpath("${item}" "${origin}")
+    # CMake requires a direct install rule to rewrite a private library's RPATH.
+    # Let the native dependency rule alone copy and patch the shared binary.
+    install(
+      TARGETS "${item}"
+      LIBRARY DESTINATION "${libdir}"
+              ${config_args}
+              COMPONENT "${component}"
+              EXCLUDE_FROM_ALL NAMELINK_ONLY)
+  endforeach()
+endfunction()
+
+function(_tip_finalize_deployments)
+  get_property(names GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
+  get_property(done GLOBAL PROPERTY _TIP_DEPLOYMENTS_DONE)
+  if(done OR NOT names)
+    return()
+  endif()
+  set_property(GLOBAL PROPERTY _TIP_DEPLOYMENTS_DONE TRUE)
+
+  # Flush ordinary exports first, even when deployment was registered first.
+  get_property(exports GLOBAL PROPERTY _CMAKE_PACKAGE_REGISTERED_EXPORTS)
+  foreach(export IN LISTS exports)
+    _auto_finalize_single_export("${export}")
+  endforeach()
+  get_cmake_property(ordinary COMPONENTS)
+  foreach(component IN LISTS names)
+    if(component IN_LIST ordinary)
+      message(FATAL_ERROR "Deployment component '${component}' conflicts with an ordinary install component.")
+    endif()
+    get_property(app GLOBAL PROPERTY "_TIP_DEPLOY_${component}_TARGET")
+    get_property(bin GLOBAL PROPERTY "_TIP_DEPLOY_${component}_BINDIR")
+    get_property(lib GLOBAL PROPERTY "_TIP_DEPLOY_${component}_LIBDIR")
+    _tip_install_configuration_prefix(prefix "${app}")
+    string(PREPEND bin "${prefix}")
+    string(PREPEND lib "${prefix}")
+
+    if(UNIX
+       AND NOT CMAKE_SKIP_INSTALL_RPATH
+       AND NOT CMAKE_SKIP_RPATH)
+      set(origin "$ORIGIN")
+      if(APPLE)
+        set(origin "@loader_path")
+      endif()
+      _tip_compute_relative_install_path(relative "${bin}" "${lib}")
+      _tip_deploy_rpath("${app}" "${origin}/${relative}")
+      if(CMAKE_CONFIGURATION_TYPES)
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+          _tip_deploy_library_paths("${app}" "${component}" "${lib}" "${config}" "${origin}")
+        endforeach()
+      else()
+        _tip_deploy_library_paths("${app}" "${component}" "${lib}" "${CMAKE_BUILD_TYPE}" "${origin}")
+      endif()
+    endif()
+
+    install(
+      TARGETS "${app}" RUNTIME_DEPENDENCY_TARGETS
+      RUNTIME DESTINATION "${bin}"
+              COMPONENT "${component}"
+              EXCLUDE_FROM_ALL
+      LIBRARY DESTINATION "${lib}"
+              COMPONENT "${component}"
+              EXCLUDE_FROM_ALL NAMELINK_SKIP)
+  endforeach()
+endfunction()
+
 function(_tip_capture_config_template_context _tip_export_prefix _tip_template)
   if(NOT EXISTS "${_tip_template}")
     project_log(FATAL_ERROR "User-provided config template not found: ${_tip_template}")

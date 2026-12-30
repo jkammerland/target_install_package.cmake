@@ -654,3 +654,9 @@ endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5 AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles|FASTBuild")
   _tip_install_check(prepare)
 endif()
+
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5
+   AND NOT CMAKE_CROSSCOMPILING
+   AND (UNIX OR WIN32))
+  _tip_install_check(deploy)
+endif()

@@ -12,6 +12,8 @@ target_install_package(math_impl EXPORT_NAME Math NAMESPACE Math:: ALIAS_NAME co
 
 Consumers use `find_package(Math CONFIG REQUIRED)` and link `Math::core`. The first argument is a local target; wrapper `EXPORT_NAME` selects the package/export group; `ALIAS_NAME` selects the exported target name; `NAMESPACE` prefixes it. The helper sets native CMake's target `EXPORT_NAME` property and does not create build-tree aliases.
 
+For a standalone executable deployment, see [target_deploy_package()](target_deploy_package.md).
+
 ## Target settings
 
 | Argument | Default and behavior |

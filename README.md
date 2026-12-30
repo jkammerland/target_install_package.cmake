@@ -31,6 +31,7 @@ See the [Compatibility Matrix](docs/compatibility.md) and [CMake Version Policy]
 | File/Function | Type | Description |
 |--------------|------|-------------|
 | [`target_install_package()`](docs/api/target_install_package.md) | Function | Creates install rules and a `find_package()`-ready CMake package for a target. |
+| [`target_deploy_package()`](docs/api/target_deploy_package.md) | Function | Stages an executable and shared libraries from its build as a separate component on CMake 4.5+. |
 | [`target_configure_sources()`](docs/api/target_configure_sources.md) | Function | Configures template headers or sources and adds the generated files to a target file set. |
 | [`export_cpack()`](docs/api/export_cpack.md) | Function | Configures CPack from installed targets and components, with optional signing, checksums, and container output. |
 | [`generic-config.cmake.in`](cmake/generic-config.cmake.in) | Template | Provides the default generated CMake package configuration. |

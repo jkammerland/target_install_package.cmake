@@ -30,6 +30,8 @@ Native formats require their toolchains. Configure diagnostics identify unavaila
 
 ## Components
 
+Projects using [target_deploy_package()](target_deploy_package.md) must select `COMPONENTS` explicitly. Select a single deployment by itself, or choose ordinary components for an SDK package.
+
 | Argument | Default and behavior |
 |----------|----------------------|
 | `COMPONENTS names...` | Components registered by `target_install_package()`, falling back to CMake install components when no wrapper components exist. An explicit list is authoritative. |

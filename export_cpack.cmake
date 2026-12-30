@@ -1368,6 +1368,21 @@ function(_execute_deferred_cpack_config)
     endforeach()
   endif()
 
+  # Deployment duplicates the executable in a separate payload. Require an
+  # explicit choice so the default runtime archive cannot mask missing libraries.
+  get_property(deployments GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
+  if(deployments)
+    _tip_finalize_deployments()
+    if(NOT _tip_components_explicit)
+      message(FATAL_ERROR "Select COMPONENTS explicitly for CPack. Choose one deployment (${deployments}) or ordinary components.")
+    endif()
+    foreach(deployment IN LISTS deployments)
+      if(deployment IN_LIST ARG_COMPONENTS AND NOT "${ARG_COMPONENTS}" STREQUAL "${deployment}")
+        message(FATAL_ERROR "Package deployment component '${deployment}' alone to avoid duplicate runtime files.")
+      endif()
+    endforeach()
+  endif()
+
   # Registered components define the automatic package set. Manual install rules
   # are discoverable after export finalization, but must not silently disappear.
   get_cmake_property(_tip_install_components COMPONENTS)
