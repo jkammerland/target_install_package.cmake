@@ -212,24 +212,24 @@ set_tests_properties(examples_integration_test PROPERTIES TIMEOUT 300 # 5 minute
 
 add_executable(test_sdk_consumer test_sdk_consumer.cpp)
 target_link_libraries(test_sdk_consumer PRIVATE Sdk::sdk)
-if(WIN32)
-  add_custom_command(
-    TARGET test_sdk_consumer
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:test_sdk_consumer> $<TARGET_RUNTIME_DLLS:test_sdk_consumer>
-    COMMAND_EXPAND_LISTS)
-endif()
 add_test(NAME examples_sdk_consume_test COMMAND test_sdk_consumer)
 set_tests_properties(examples_sdk_consume_test PROPERTIES TIMEOUT 60 LABELS "integration;sdk")
 
 add_executable(test_sdk_direct_consumer test_sdk_direct_consumer.cpp)
 target_link_libraries(test_sdk_direct_consumer PRIVATE Sdk::runtime Sdk::algorithms)
 if(WIN32)
-  add_custom_command(
-    TARGET test_sdk_direct_consumer
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:test_sdk_direct_consumer> $<TARGET_RUNTIME_DLLS:test_sdk_direct_consumer>
-    COMMAND_EXPAND_LISTS)
+  # Parallel links must never write the same sdk_runtime.dll.
+  add_test(NAME sdk_distinct_runtime_dirs COMMAND ${CMAKE_COMMAND} -E "$<IF:$<STREQUAL:$<TARGET_FILE_DIR:test_sdk_consumer>,$<TARGET_FILE_DIR:test_sdk_direct_consumer>>,false,true>")
+
+  foreach(consumer IN ITEMS test_sdk_consumer test_sdk_direct_consumer)
+    set_target_properties(${consumer} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${consumer}")
+    add_custom_command(
+      TARGET ${consumer}
+      POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:${consumer}> $<TARGET_RUNTIME_DLLS:${consumer}>
+      COMMAND_EXPAND_LISTS VERBATIM)
+    add_test(NAME ${consumer}_runtime COMMAND ${CMAKE_COMMAND} -E compare_files $<TARGET_FILE:Sdk::runtime> $<TARGET_FILE_DIR:${consumer}>/$<TARGET_FILE_NAME:Sdk::runtime>)
+  endforeach()
 endif()
 add_test(NAME examples_sdk_direct_consume_test COMMAND test_sdk_direct_consumer)
 set_tests_properties(examples_sdk_direct_consume_test PROPERTIES TIMEOUT 60 LABELS "integration;sdk")
