@@ -106,7 +106,7 @@ target_install_package(my_library
 )
 ```
 
-Missing `ADDITIONAL_FILES` entries fail configuration so packaging typos do not silently drop legal or metadata payloads. If you need stricter traceability, keep your own repository-managed file list and feed that list into `ADDITIONAL_FILES`.
+By default, missing `ADDITIONAL_FILES` entries fail configuration so packaging typos do not silently drop legal or metadata payloads. If you need stricter traceability, keep your own repository-managed file list and feed that list into `ADDITIONAL_FILES`.
 
 ## Detailed Contents
 
