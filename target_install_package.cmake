@@ -1196,16 +1196,31 @@ function(_tip_append_cpack_component_dependencies COMPONENT_NAME)
   set_property(GLOBAL PROPERTY "${_tip_component_dependency_property}" "${_tip_updated_dependencies}")
 endfunction()
 
-function(_tip_find_package_expression_without_required OUT_VAR DEPENDENCY_EXPRESSION)
-  separate_arguments(_tip_dependency_args UNIX_COMMAND "${DEPENDENCY_EXPRESSION}")
-  set(_tip_optional_dependency_args "")
+function(_tip_dependency_keywords out_var)
+  set(${out_var}
+      "REQUIRED;COMPONENTS;OPTIONAL_COMPONENTS;CONFIG;MODULE;QUIET;EXACT;NO_MODULE;GLOBAL;NO_POLICY_SCOPE;REGISTRY_VIEW;BYPASS_PROVIDER;UNWIND_INCLUDE;NAMES;CONFIGS;HINTS;PATHS;PATH_SUFFIXES;NO_DEFAULT_PATH;NO_PACKAGE_ROOT_PATH;NO_CMAKE_PATH;NO_CMAKE_ENVIRONMENT_PATH;NO_SYSTEM_ENVIRONMENT_PATH;NO_CMAKE_PACKAGE_REGISTRY;NO_CMAKE_SYSTEM_PATH;NO_CMAKE_SYSTEM_PACKAGE_REGISTRY;CMAKE_FIND_ROOT_PATH_BOTH;ONLY_CMAKE_FIND_ROOT_PATH;NO_CMAKE_FIND_ROOT_PATH"
+      PARENT_SCOPE)
+endfunction()
 
-  foreach(_tip_dependency_arg IN LISTS _tip_dependency_args)
-    string(TOUPPER "${_tip_dependency_arg}" _tip_dependency_arg_upper)
-    if(_tip_dependency_arg_upper STREQUAL "REQUIRED")
+function(_tip_find_package_expression_without_required OUT_VAR DEPENDENCY_EXPRESSION)
+  # Keep the original CMake quoting and escapes when emitting the consumer call.
+  string(REGEX MATCHALL "\"([^\"\\\\]|\\\\.)*\"|([^ \t\r\n\"\\\\]|\\\\.)+" _tip_dependency_args "${DEPENDENCY_EXPRESSION}")
+  _tip_dependency_keywords(keywords)
+  set(_tip_optional_dependency_args "")
+  set(after_required FALSE)
+
+  foreach(arg IN LISTS _tip_dependency_args)
+    if(arg STREQUAL "REQUIRED")
+      set(after_required TRUE)
       continue()
     endif()
-    list(APPEND _tip_optional_dependency_args "${_tip_dependency_arg}")
+
+    # REQUIRED may introduce an implicit component list.
+    if(after_required AND NOT arg IN_LIST keywords)
+      list(APPEND _tip_optional_dependency_args COMPONENTS)
+    endif()
+    set(after_required FALSE)
+    list(APPEND _tip_optional_dependency_args "${arg}")
   endforeach()
 
   string(JOIN " " _tip_optional_dependency_expression ${_tip_optional_dependency_args})
@@ -2109,9 +2124,7 @@ function(target_prepare_package _tip_target_name)
     endif()
 
     set(_tip_normalized_component_deps "")
-    set(_tip_component_dep_keywords
-        "REQUIRED;COMPONENTS;OPTIONAL_COMPONENTS;CONFIG;MODULE;QUIET;EXACT;NO_MODULE;GLOBAL;NO_POLICY_SCOPE;REGISTRY_VIEW;BYPASS_PROVIDER;UNWIND_INCLUDE;NAMES;CONFIGS;HINTS;PATHS;PATH_SUFFIXES;NO_DEFAULT_PATH;NO_PACKAGE_ROOT_PATH;NO_CMAKE_PATH;NO_CMAKE_ENVIRONMENT_PATH;NO_SYSTEM_ENVIRONMENT_PATH;NO_CMAKE_PACKAGE_REGISTRY;NO_CMAKE_SYSTEM_PATH;NO_CMAKE_SYSTEM_PACKAGE_REGISTRY;CMAKE_FIND_ROOT_PATH_BOTH;ONLY_CMAKE_FIND_ROOT_PATH;NO_CMAKE_FIND_ROOT_PATH"
-    )
+    _tip_dependency_keywords(_tip_component_dep_keywords)
 
     set(_tip_index 0)
     while(_tip_index LESS _tip_raw_count)
@@ -3369,7 +3382,11 @@ function(finalize_package)
         string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "  if(${ARG_EXPORT_NAME}_FIND_REQUIRED_${component_name})\n")
         string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "    find_dependency(${component_dep})\n")
         string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "  else()\n")
-        string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "    find_package(${_tip_component_dep_optional_expression} QUIET)\n")
+        string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "    if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.1 AND CMAKE_FIND_REQUIRED)\n")
+        string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "      find_package(${_tip_component_dep_optional_expression} QUIET OPTIONAL)\n")
+        string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "    else()\n")
+        string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "      find_package(${_tip_component_dep_optional_expression} QUIET)\n")
+        string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "    endif()\n")
         string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "    if(NOT ${_tip_component_dep_package_name}_FOUND)\n")
         string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "      set(${ARG_EXPORT_NAME}_${component_name}_FOUND FALSE)\n")
         string(APPEND PACKAGE_COMPONENT_DEPENDENCIES_CONTENT "    endif()\n")
