@@ -24,7 +24,7 @@ The example installs the executable under `bin` and the shared library under the
 
 CMake's [RUNTIME_DEPENDENCY_TARGETS](https://cmake.org/cmake/help/v4.5/command/install.html#targets) follows links recursively. A static library can lead to a shared dependency, but the archive itself stays out of the deployment. Imported binaries from installed packages, dynamically loaded plugins, data files and system runtimes require separate provisioning. In particular, linking an SDK through an interface target does not bundle its imported shared libraries. Check the result on a host without the build tree or SDK on its search path.
 
-Linux and macOS builds use relative loader paths for ordinary target links. The helper adds install rules for linked shared libraries to let CMake rewrite their loader paths without changing build-tree lookup. Custom install paths, disabled RPATH handling and complex link generator expressions require checking the resulting binaries. Use platform-specific packaging for application bundles and frameworks.
+Linux and macOS builds use relative loader paths for ordinary target links. The helper registers library name links so CMake can rewrite loader paths without changing build-tree lookup. A versioned library can include its unversioned symlink in the deployment. Custom install paths, disabled RPATH handling and complex link generator expressions require checking the resulting binaries. Use platform-specific packaging for application bundles and frameworks.
 
 ## SDK exports and CPack
 

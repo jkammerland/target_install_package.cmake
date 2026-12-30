@@ -2,22 +2,28 @@ file(WRITE "${root}/src/middle.cpp" "int value(); int middle(){return value();}\
 file(WRITE "${root}/src/wrapper.cpp" "int wrapper(){return 0;}\n")
 file(WRITE "${root}/src/app.cpp" "int middle(); int main(){return middle()!=42;}\n")
 file(APPEND "${root}/src/CMakeLists.txt" "include(\"${TIP_REPO_ROOT}/export_cpack.cmake\")\n")
+file(APPEND "${root}/src/CMakeLists.txt" "add_subdirectory(program)\n")
 file(
-  APPEND "${root}/src/CMakeLists.txt"
+  WRITE "${root}/src/program/CMakeLists.txt"
   [=[
 set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
-add_library(tip_leaf SHARED lib.cpp)
-add_library(tip_middle SHARED middle.cpp)
+add_library(tip_leaf SHARED ../lib.cpp)
+add_library(tip_middle SHARED ../middle.cpp)
 add_library(bridge INTERFACE IMPORTED)
+add_library(local_api INTERFACE IMPORTED)
+target_link_libraries(local_api INTERFACE tip_middle)
 target_link_libraries(bridge INTERFACE tip_leaf)
 target_link_libraries(tip_middle PRIVATE bridge)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND scenario STREQUAL "regular")
+  set_target_properties(tip_leaf PROPERTIES VERSION 2.1 SOVERSION 2)
+endif()
 if(UNIX)
   set_property(TARGET tip_middle PROPERTY LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/private")
 endif()
 
-add_executable(app app.cpp)
-add_library(wrapper STATIC wrapper.cpp)
-target_link_libraries(wrapper INTERFACE tip_middle)
+add_executable(app ../app.cpp)
+add_library(wrapper STATIC ../wrapper.cpp)
+target_link_libraries(wrapper INTERFACE local_api)
 target_link_libraries(app PRIVATE wrapper)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/app-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:app>")
 
@@ -33,7 +39,7 @@ target_deploy_package(app COMPONENT Deploy)
 if(scenario STREQUAL "collision")
   target_install_package(tip_leaf COMPONENT Deploy)
 elseif(scenario STREQUAL "manual")
-  install(FILES lib.cpp DESTINATION share COMPONENT Deploy)
+  install(FILES ../lib.cpp DESTINATION share COMPONENT Deploy)
 elseif(scenario STREQUAL "duplicate")
   target_deploy_package(app COMPONENT Deploy)
 elseif(scenario STREQUAL "regular")
@@ -64,7 +70,13 @@ function(check_payload directory)
     RELATIVE "${directory}"
     "${directory}/*")
   list(LENGTH payload count)
-  if(NOT count EQUAL 3)
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND scenario STREQUAL "regular")
+    file(GLOB_RECURSE links "${directory}/libtip_leaf.so" "${directory}/libtip_leaf.so.2")
+    list(LENGTH links link_count)
+    if(NOT count EQUAL 5 OR NOT link_count EQUAL 2)
+      message(FATAL_ERROR "Expected both version links and three binaries, got ${payload}")
+    endif()
+  elseif(NOT count EQUAL 3)
     message(FATAL_ERROR "Expected one executable and two shared libraries, got ${payload}")
   endif()
   if(WIN32)
@@ -90,6 +102,10 @@ foreach(scenario IN ITEMS standalone regular)
   file(READ "${build}/app-Release.txt" app)
   run("${app}")
 
+  set(strip "")
+  if(UNIX)
+    set(strip --strip)
+  endif()
   run("${CMAKE_COMMAND}"
       --install
       "${build}"
@@ -98,7 +114,15 @@ foreach(scenario IN ITEMS standalone regular)
       --prefix
       "${prefix}"
       --component
-      Deploy)
+      Deploy
+      ${strip})
+  file(STRINGS "${build}/install_manifest_Deploy.txt" installed)
+  set(unique "${installed}")
+  list(REMOVE_DUPLICATES unique)
+  if(NOT "${unique}" STREQUAL "${installed}")
+    message(FATAL_ERROR "Duplicate deployment rules: ${installed}")
+  endif()
+
   if(scenario STREQUAL "regular")
     run("${CMAKE_COMMAND}"
         --install

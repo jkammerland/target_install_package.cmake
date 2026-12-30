@@ -261,6 +261,23 @@ function(target_deploy_package executable)
   if(NOT names)
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _tip_finalize_deployments)
   endif()
+
+  # Non-global imported targets are visible only in the registering directory.
+  if(UNIX AND NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    get_property(
+      scheduled
+      DIRECTORY
+      PROPERTY _TIP_LOCAL_DEPLOYMENTS
+      SET)
+    if(NOT scheduled)
+      cmake_language(DEFER CALL _tip_capture_deploy_links)
+    endif()
+    set_property(
+      DIRECTORY
+      APPEND
+      PROPERTY _TIP_LOCAL_DEPLOYMENTS "${deploy_COMPONENT}")
+  endif()
+
   set_property(GLOBAL APPEND PROPERTY _TIP_DEPLOYMENT_COMPONENTS "${deploy_COMPONENT}")
   set_property(GLOBAL PROPERTY "_TIP_DEPLOY_${deploy_COMPONENT}_TARGET" "${executable}")
   foreach(dir IN ITEMS BINDIR LIBDIR)
@@ -271,16 +288,27 @@ function(target_deploy_package executable)
   endforeach()
 endfunction()
 
-# CMake only rewrites a private shared library's loader paths when it has its
-# own install rule. Keep build-tree lookup and producer-defined paths intact.
-function(_tip_deploy_library_paths app component libdir config origin)
+function(_tip_capture_deploy_links)
+  get_property(
+    names
+    DIRECTORY
+    PROPERTY _TIP_LOCAL_DEPLOYMENTS)
+  foreach(component IN LISTS names)
+    get_property(app GLOBAL PROPERTY "_TIP_DEPLOY_${component}_TARGET")
+    if(CMAKE_CONFIGURATION_TYPES)
+      foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        _tip_collect_deploy_links("${app}" "${component}" "${config}")
+      endforeach()
+    else()
+      _tip_collect_deploy_links("${app}" "${component}" "${CMAKE_BUILD_TYPE}")
+    endif()
+  endforeach()
+endfunction()
+
+function(_tip_collect_deploy_links app component config)
   set(pending "${app}")
   set(visited "")
-  set(config_args "")
-  if(CMAKE_CONFIGURATION_TYPES)
-    set(config_args CONFIGURATIONS "${config}")
-  endif()
-
+  set(libraries "")
   while(NOT "${pending}" STREQUAL "")
     list(POP_FRONT pending item)
     get_target_property(alias "${item}" ALIASED_TARGET)
@@ -299,17 +327,7 @@ function(_tip_deploy_library_paths app component libdir config origin)
       if(framework)
         message(FATAL_ERROR "Deployment of macOS framework '${item}' requires explicit framework packaging.")
       endif()
-      get_target_property(path "${item}" INSTALL_RPATH)
-      get_target_property(disabled "${item}" TARGET_INSTALL_PACKAGE_DISABLE_RPATH)
-      if(NOT path AND NOT disabled)
-        set_property(TARGET "${item}" PROPERTY INSTALL_RPATH "${origin}")
-      endif()
-      install(
-        TARGETS "${item}"
-        LIBRARY DESTINATION "${libdir}"
-                ${config_args}
-                COMPONENT "${component}"
-                EXCLUDE_FROM_ALL NAMELINK_SKIP)
+      list(APPEND libraries "${item}")
     endif()
 
     # Follow concrete link edges for loader setup. CMake handles collection.
@@ -330,6 +348,50 @@ function(_tip_deploy_library_paths app component libdir config origin)
       endif()
     endforeach()
   endwhile()
+  set_property(GLOBAL PROPERTY "_TIP_DEPLOY_${component}_LIBS_${config}" "${libraries}")
+endfunction()
+
+# Only extend paths owned by this module. Producer overrides also apply to deployment.
+function(_tip_deploy_rpath item entry)
+  get_target_property(path "${item}" INSTALL_RPATH)
+  get_target_property(disabled "${item}" TARGET_INSTALL_PACKAGE_DISABLE_RPATH)
+  get_property(
+    computed
+    TARGET "${item}"
+    PROPERTY TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS)
+  if(NOT disabled AND (NOT path OR computed))
+    list(APPEND computed "${entry}")
+    list(REMOVE_DUPLICATES computed)
+    set_target_properties("${item}" PROPERTIES INSTALL_RPATH "${computed}" TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS "${computed}")
+  endif()
+endfunction()
+
+function(_tip_deploy_library_paths app component libdir config origin)
+  set(key "_TIP_DEPLOY_${component}_LIBS_${config}")
+  get_property(
+    captured GLOBAL
+    PROPERTY "${key}"
+    SET)
+  if(NOT captured)
+    _tip_collect_deploy_links("${app}" "${component}" "${config}")
+  endif()
+  get_property(libraries GLOBAL PROPERTY "${key}")
+  set(config_args "")
+  if(CMAKE_CONFIGURATION_TYPES)
+    set(config_args CONFIGURATIONS "${config}")
+  endif()
+
+  foreach(item IN LISTS libraries)
+    _tip_deploy_rpath("${item}" "${origin}")
+    # CMake requires a direct install rule to rewrite a private library's RPATH.
+    # Let the native dependency rule alone copy and patch the shared binary.
+    install(
+      TARGETS "${item}"
+      LIBRARY DESTINATION "${libdir}"
+              ${config_args}
+              COMPONENT "${component}"
+              EXCLUDE_FROM_ALL NAMELINK_ONLY)
+  endforeach()
 endfunction()
 
 function(_tip_finalize_deployments)
@@ -364,19 +426,8 @@ function(_tip_finalize_deployments)
       if(APPLE)
         set(origin "@loader_path")
       endif()
-      get_target_property(path "${app}" INSTALL_RPATH)
-      get_target_property(disabled "${app}" TARGET_INSTALL_PACKAGE_DISABLE_RPATH)
-      # The executable can have multiple install layouts. Extend only paths we own.
-      get_property(
-        computed
-        TARGET "${app}"
-        PROPERTY TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS)
-      if(NOT disabled AND (NOT path OR computed))
-        _tip_compute_relative_install_path(relative "${bin}" "${lib}")
-        list(APPEND computed "${origin}/${relative}")
-        list(REMOVE_DUPLICATES computed)
-        set_target_properties("${app}" PROPERTIES INSTALL_RPATH "${computed}" TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS "${computed}")
-      endif()
+      _tip_compute_relative_install_path(relative "${bin}" "${lib}")
+      _tip_deploy_rpath("${app}" "${origin}/${relative}")
       if(CMAKE_CONFIGURATION_TYPES)
         foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
           _tip_deploy_library_paths("${app}" "${component}" "${lib}" "${config}" "${origin}")
