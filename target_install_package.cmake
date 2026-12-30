@@ -65,7 +65,6 @@ endif()
 #     CMAKE_CONFIG_DESTINATION <config_dest>
 #     COMPONENT <component>
 #     DEBUG_POSTFIX <postfix>
-#     RUNTIME_DEPENDENCY_COMPONENT <name>
 #     ADDITIONAL_FILES <files...>
 #     ADDITIONAL_FILES_BUILD_DEPENDS <targets-or-files...>
 #     ADDITIONAL_FILES_DESTINATION <dest>
@@ -226,6 +225,177 @@ function(target_install_package _tip_target_name)
   # The actual finalization happens at the end of the configuration (CMAKE_SOURCE_DIR)
   # ~~~
 endfunction(target_install_package)
+
+# Register a standalone runtime component independently of any SDK export.
+function(target_deploy_package executable)
+  cmake_parse_arguments(PARSE_ARGV 1 deploy "" "COMPONENT" "")
+  if(CMAKE_VERSION VERSION_LESS 4.5)
+    message(FATAL_ERROR "target_deploy_package requires CMake 4.5 or newer.")
+  endif()
+  if(NOT ARGC EQUAL 3
+     OR NOT ARGV1 STREQUAL "COMPONENT"
+     OR NOT deploy_COMPONENT
+     OR deploy_COMPONENT MATCHES ";")
+    message(FATAL_ERROR "Expected target_deploy_package(<executable> COMPONENT <name>).")
+  endif()
+  if(NOT TARGET "${executable}")
+    message(FATAL_ERROR "Unknown deployment executable '${executable}'.")
+  endif()
+
+  get_target_property(kind "${executable}" TYPE)
+  get_target_property(imported "${executable}" IMPORTED)
+  get_target_property(alias "${executable}" ALIASED_TARGET)
+  get_target_property(bundle "${executable}" MACOSX_BUNDLE)
+  if(NOT kind STREQUAL "EXECUTABLE"
+     OR imported
+     OR alias
+     OR bundle)
+    message(FATAL_ERROR "Deployment requires a local non-bundle executable, got '${executable}'.")
+  endif()
+
+  # Reserve names before generating install rules so registration order is immaterial.
+  get_property(names GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
+  if(deploy_COMPONENT IN_LIST names)
+    message(FATAL_ERROR "Duplicate deployment component '${deploy_COMPONENT}'.")
+  endif()
+  if(NOT names)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _tip_finalize_deployments)
+  endif()
+  set_property(GLOBAL APPEND PROPERTY _TIP_DEPLOYMENT_COMPONENTS "${deploy_COMPONENT}")
+  set_property(GLOBAL PROPERTY "_TIP_DEPLOY_${deploy_COMPONENT}_TARGET" "${executable}")
+  foreach(dir IN ITEMS BINDIR LIBDIR)
+    if(IS_ABSOLUTE "${CMAKE_INSTALL_${dir}}")
+      message(FATAL_ERROR "Deployment requires relative CMAKE_INSTALL_${dir}.")
+    endif()
+    set_property(GLOBAL PROPERTY "_TIP_DEPLOY_${deploy_COMPONENT}_${dir}" "${CMAKE_INSTALL_${dir}}")
+  endforeach()
+endfunction()
+
+# CMake only rewrites a private shared library's loader paths when it has its
+# own install rule. Keep build-tree lookup and producer-defined paths intact.
+function(_tip_deploy_library_paths app component libdir config origin)
+  set(pending "${app}")
+  set(visited "")
+  set(config_args "")
+  if(CMAKE_CONFIGURATION_TYPES)
+    set(config_args CONFIGURATIONS "${config}")
+  endif()
+
+  while(NOT "${pending}" STREQUAL "")
+    list(POP_FRONT pending item)
+    get_target_property(alias "${item}" ALIASED_TARGET)
+    if(alias)
+      set(item "${alias}")
+    endif()
+    if(item IN_LIST visited)
+      continue()
+    endif()
+    list(APPEND visited "${item}")
+
+    get_target_property(kind "${item}" TYPE)
+    get_target_property(imported "${item}" IMPORTED)
+    if(kind STREQUAL "SHARED_LIBRARY" AND NOT imported)
+      get_target_property(framework "${item}" FRAMEWORK)
+      if(framework)
+        message(FATAL_ERROR "Deployment of macOS framework '${item}' requires explicit framework packaging.")
+      endif()
+      get_target_property(path "${item}" INSTALL_RPATH)
+      get_target_property(disabled "${item}" TARGET_INSTALL_PACKAGE_DISABLE_RPATH)
+      if(NOT path AND NOT disabled)
+        set_property(TARGET "${item}" PROPERTY INSTALL_RPATH "${origin}")
+      endif()
+      install(
+        TARGETS "${item}"
+        LIBRARY DESTINATION "${libdir}"
+                ${config_args}
+                COMPONENT "${component}"
+                EXCLUDE_FROM_ALL NAMELINK_SKIP)
+    endif()
+
+    # Follow concrete link edges for loader setup. CMake handles collection.
+    set(links "")
+    foreach(property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES INTERFACE_LINK_LIBRARIES_DIRECT)
+      get_property(
+        edges
+        TARGET "${item}"
+        PROPERTY "${property}")
+      list(APPEND links ${edges})
+    endforeach()
+    foreach(link IN LISTS links)
+      _tip_link_target_for_configuration(next unresolved "${link}" "${config}")
+      if(TARGET "${next}")
+        list(APPEND pending "${next}")
+      elseif(unresolved)
+        message(WARNING "Cannot infer loader paths through '${link}' on '${item}'. Verify deployed library lookup.")
+      endif()
+    endforeach()
+  endwhile()
+endfunction()
+
+function(_tip_finalize_deployments)
+  get_property(names GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
+  get_property(done GLOBAL PROPERTY _TIP_DEPLOYMENTS_DONE)
+  if(done OR NOT names)
+    return()
+  endif()
+  set_property(GLOBAL PROPERTY _TIP_DEPLOYMENTS_DONE TRUE)
+
+  # Flush ordinary exports first, even when deployment was registered first.
+  get_property(exports GLOBAL PROPERTY _CMAKE_PACKAGE_REGISTERED_EXPORTS)
+  foreach(export IN LISTS exports)
+    _auto_finalize_single_export("${export}")
+  endforeach()
+  get_cmake_property(ordinary COMPONENTS)
+  foreach(component IN LISTS names)
+    if(component IN_LIST ordinary)
+      message(FATAL_ERROR "Deployment component '${component}' conflicts with an ordinary install component.")
+    endif()
+    get_property(app GLOBAL PROPERTY "_TIP_DEPLOY_${component}_TARGET")
+    get_property(bin GLOBAL PROPERTY "_TIP_DEPLOY_${component}_BINDIR")
+    get_property(lib GLOBAL PROPERTY "_TIP_DEPLOY_${component}_LIBDIR")
+    _tip_install_configuration_prefix(prefix "${app}")
+    string(PREPEND bin "${prefix}")
+    string(PREPEND lib "${prefix}")
+
+    if(UNIX
+       AND NOT CMAKE_SKIP_INSTALL_RPATH
+       AND NOT CMAKE_SKIP_RPATH)
+      set(origin "$ORIGIN")
+      if(APPLE)
+        set(origin "@loader_path")
+      endif()
+      get_target_property(path "${app}" INSTALL_RPATH)
+      get_target_property(disabled "${app}" TARGET_INSTALL_PACKAGE_DISABLE_RPATH)
+      # The executable can have multiple install layouts. Extend only paths we own.
+      get_property(
+        computed
+        TARGET "${app}"
+        PROPERTY TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS)
+      if(NOT disabled AND (NOT path OR computed))
+        _tip_compute_relative_install_path(relative "${bin}" "${lib}")
+        list(APPEND computed "${origin}/${relative}")
+        list(REMOVE_DUPLICATES computed)
+        set_target_properties("${app}" PROPERTIES INSTALL_RPATH "${computed}" TARGET_INSTALL_PACKAGE_COMPUTED_RPATHS "${computed}")
+      endif()
+      if(CMAKE_CONFIGURATION_TYPES)
+        foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+          _tip_deploy_library_paths("${app}" "${component}" "${lib}" "${config}" "${origin}")
+        endforeach()
+      else()
+        _tip_deploy_library_paths("${app}" "${component}" "${lib}" "${CMAKE_BUILD_TYPE}" "${origin}")
+      endif()
+    endif()
+
+    install(
+      TARGETS "${app}" RUNTIME_DEPENDENCY_TARGETS
+      RUNTIME DESTINATION "${bin}"
+              COMPONENT "${component}"
+              EXCLUDE_FROM_ALL
+      LIBRARY DESTINATION "${lib}"
+              COMPONENT "${component}"
+              EXCLUDE_FROM_ALL NAMELINK_SKIP)
+  endforeach()
+endfunction()
 
 function(_tip_capture_config_template_context _tip_export_prefix _tip_template)
   if(NOT EXISTS "${_tip_template}")
@@ -1262,7 +1432,6 @@ endfunction()
 #     CMAKE_CONFIG_DESTINATION <config_dest>
 #     COMPONENT <component>
 #     DEBUG_POSTFIX <postfix>
-#     RUNTIME_DEPENDENCY_COMPONENT <name>
 #     ADDITIONAL_FILES <files...>
 #     ADDITIONAL_FILES_BUILD_DEPENDS <targets-or-files...>
 #     ADDITIONAL_FILES_DESTINATION <dest>
@@ -1370,7 +1539,6 @@ function(target_prepare_package _tip_target_name)
       COMPONENT
       DEBUG_POSTFIX
       ADDITIONAL_FILES_DESTINATION
-      RUNTIME_DEPENDENCY_COMPONENT
       LAYOUT
       CPS_PACKAGE_NAME
       CPS_PROJECT
@@ -1461,19 +1629,6 @@ function(target_prepare_package _tip_target_name)
   # Check if target exists
   if(NOT TARGET ${TARGET_NAME})
     project_log(FATAL_ERROR "Target '${TARGET_NAME}' does not exist.")
-  endif()
-
-  if(DEFINED ARG_RUNTIME_DEPENDENCY_COMPONENT)
-    get_target_property(kind ${TARGET_NAME} TYPE)
-    get_target_property(bundle ${TARGET_NAME} MACOSX_BUNDLE)
-    if(CMAKE_VERSION VERSION_LESS 4.5
-       OR NOT kind STREQUAL "EXECUTABLE"
-       OR bundle)
-      project_log(FATAL_ERROR "RUNTIME_DEPENDENCY_COMPONENT requires a non-bundle executable and CMake 4.5 or newer.")
-    endif()
-    if("${ARG_RUNTIME_DEPENDENCY_COMPONENT}" STREQUAL "")
-      project_log(FATAL_ERROR "RUNTIME_DEPENDENCY_COMPONENT requires a component name.")
-    endif()
   endif()
 
   # Validate additional targets
@@ -2098,10 +2253,6 @@ function(target_prepare_package _tip_target_name)
   endif()
 
   # Store lists
-  if(DEFINED ARG_RUNTIME_DEPENDENCY_COMPONENT)
-    _tip_store_export_property("${EXPORT_PROPERTY_PREFIX}" "${ARG_EXPORT_NAME}" "TARGET_${TARGET_NAME}_DEPLOY_COMPONENT" "${ARG_RUNTIME_DEPENDENCY_COMPONENT}" "deployment component")
-  endif()
-
   if(DEFINED ARG_ADDITIONAL_FILES_BUILD_DEPENDS)
     if(CMAKE_VERSION VERSION_LESS 4.5 OR NOT ARG_ADDITIONAL_FILES)
       project_log(FATAL_ERROR "ADDITIONAL_FILES_BUILD_DEPENDS requires CMake 4.5 or newer and ADDITIONAL_FILES.")
@@ -2599,32 +2750,6 @@ function(_tip_append_linked_install_rpaths_for_configuration OUT_VAR TARGET_NAME
             set_property(GLOBAL PROPERTY "_TIP_RPATH_UNRESOLVED_${_tip_warning_key}" TRUE)
           endif()
         endif()
-        # A loader's RUNPATH does not cover the dependencies of a private library.
-        if(TARGET "${_tip_link_target}"
-           AND _tip_dependency_type STREQUAL "SHARED_LIBRARY"
-           AND NOT _tip_exports)
-          get_property(deploy_component GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_DEPLOY_COMPONENT")
-          if(NOT "${deploy_component}" STREQUAL "")
-            get_target_property(link_type "${_tip_link_target}" TYPE)
-            get_target_property(imported "${_tip_dependency}" IMPORTED)
-            get_target_property(link_imported "${_tip_link_target}" IMPORTED)
-            get_target_property(loader_path "${_tip_dependency}" INSTALL_RPATH)
-            get_property(
-              warned
-              TARGET "${_tip_dependency}"
-              PROPERTY _TIP_DEPLOY_WARNED)
-            if(link_type STREQUAL "SHARED_LIBRARY"
-               AND NOT imported
-               AND NOT link_imported
-               AND NOT loader_path
-               AND NOT warned)
-              project_log(WARNING
-                          "Deployment of '${TARGET_NAME}': private library '${_tip_dependency}' has no INSTALL_RPATH for '${_tip_link_target}'. Check sibling lookup and BUILD_WITH_INSTALL_RPATH.")
-              set_property(TARGET "${_tip_dependency}" PROPERTY _TIP_DEPLOY_WARNED TRUE)
-            endif()
-          endif()
-        endif()
-
         if(TARGET "${_tip_link_target}")
           list(APPEND _tip_pending "${_tip_link_target}")
         endif()
@@ -3228,23 +3353,6 @@ function(finalize_package)
 
     # Execute single install with prefix-based component names
     install(${INSTALL_ARGS})
-
-    # CMake installs the executable again with its dependencies and forbids EXPORT here.
-    get_property(deployment GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_DEPLOY_COMPONENT")
-    if(NOT "${deployment}" STREQUAL "")
-      if(deployment STREQUAL TARGET_RUNTIME_COMP OR deployment STREQUAL TARGET_DEV_COMP)
-        project_log(FATAL_ERROR "RUNTIME_DEPENDENCY_COMPONENT must be distinct from the runtime and development components.")
-      endif()
-      set_property(GLOBAL APPEND PROPERTY _TIP_DEPLOYMENT_COMPONENTS "${deployment}")
-      install(
-        TARGETS ${TARGET_NAME} RUNTIME_DEPENDENCY_TARGETS
-        RUNTIME DESTINATION "${_tip_cfgdir}${CMAKE_INSTALL_BINDIR}"
-                COMPONENT "${deployment}"
-                EXCLUDE_FROM_ALL
-        LIBRARY DESTINATION "${_tip_cfgdir}${CMAKE_INSTALL_LIBDIR}"
-                COMPONENT "${deployment}"
-                EXCLUDE_FROM_ALL NAMELINK_SKIP)
-    endif()
 
     _tip_install_additional_files("${EXPORT_PROPERTY_PREFIX}" "${TARGET_NAME}" "${TARGET_DEV_COMPONENT_ARGS}")
   endforeach()

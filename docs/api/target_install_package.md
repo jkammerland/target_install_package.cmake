@@ -12,6 +12,8 @@ target_install_package(math_impl EXPORT_NAME Math NAMESPACE Math:: ALIAS_NAME co
 
 Consumers use `find_package(Math CONFIG REQUIRED)` and link `Math::core`. The first argument is a local target; wrapper `EXPORT_NAME` selects the package/export group; `ALIAS_NAME` selects the exported target name; `NAMESPACE` prefixes it. The helper sets native CMake's target `EXPORT_NAME` property and does not create build-tree aliases.
 
+For a standalone executable deployment, see [target_deploy_package()](target_deploy_package.md).
+
 ## Target settings
 
 | Argument | Default and behavior |
@@ -19,7 +21,6 @@ Consumers use `find_package(Math CONFIG REQUIRED)` and link `Math::core`. The fi
 | `ALIAS_NAME name` | Existing target `EXPORT_NAME`, otherwise the local target name. Must be unique within the export. |
 | `DEBUG_POSTFIX value` | Explicit value, including `""` or `"OFF"`; otherwise the target's property at finalization, then `d` if unset. Applies to library artifacts per target. |
 | `COMPONENT name` | Runtime payload goes to `Runtime`; SDK payload goes to `Development`. A custom name changes runtime membership only; omit this argument for the defaults. |
-| `RUNTIME_DEPENDENCY_COMPONENT name` | CMake 4.5+. Add a separate, explicitly selected deployment component for a non-bundle executable. |
 | `INCLUDE_DESTINATION dir` | Calling directory's `CMAKE_INSTALL_INCLUDEDIR`. |
 | `MODULE_DESTINATION dir` | Calling directory's `CMAKE_INSTALL_INCLUDEDIR`. C++20 module support requires CMake 3.28+. |
 | `SOURCE_DESTINATION dir` | `${CMAKE_INSTALL_DATADIR}/${EXPORT_NAME}/src`. SOURCES file sets require CMake 4.4+. |
@@ -34,22 +35,6 @@ Consumers use `find_package(Math CONFIG REQUIRED)` and link `Math::core`. The fi
 Executable/DLL and library destinations use the calling directory's `CMAKE_INSTALL_BINDIR` and `CMAKE_INSTALL_LIBDIR`. Keep destinations relative to the installation prefix for relocation. Public/interface header file sets preserve structure; legacy header properties install into the include destination.
 
 On Linux/macOS, automatic RPATH follows registered shared-library dependencies through direct target names, aliases, and static/interface targets, using their installation directories and layouts. It handles `LINK_ONLY`, `BUILD_INTERFACE`, `TARGET_NAME_IF_EXISTS`, and `CONFIG`/`NOT:CONFIG` conditions. Other link generator expressions produce a diagnostic; set the target's `INSTALL_RPATH` explicitly when those dependencies use custom installation directories. Explicit target or global install RPATH settings are preserved.
-
-### Deploying an executable
-
-Use a distinct component name to install an application with shared libraries from its own build. For an executable named `app`, use `target_install_package(app RUNTIME_DEPENDENCY_COMPONENT Deploy)`. Build the application, then run `cmake --install build --component Deploy --prefix "$PWD/stage"`.
-
-CMake follows the link graph recursively with `RUNTIME_DEPENDENCY_TARGETS`. It skips imported libraries and dynamically loaded plugins. The deployment rule uses the application's layout and is excluded from a full install. The normal install and SDK export remain independent. Choose a fresh prefix and a component name reserved for deployment. CPack auto-detection excludes deployment rules. Avoid packaging both the ordinary runtime and the deployment component together because both install the executable.
-
-Each shared library needs to locate its own dependencies. For a private intermediate library without its own installation rule, use sibling lookup when its dependencies are colocated in both the build and installation trees.
-
-```cmake
-if(APPLE)
-  set_target_properties(middle PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@loader_path")
-elseif(UNIX)
-  set_target_properties(middle PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
-endif()
-```
 
 ### Preparing generated files
 

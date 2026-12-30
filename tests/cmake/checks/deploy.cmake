@@ -1,4 +1,5 @@
 file(WRITE "${root}/src/middle.cpp" "int value(); int middle(){return value();}\n")
+file(WRITE "${root}/src/wrapper.cpp" "int wrapper(){return 0;}\n")
 file(WRITE "${root}/src/app.cpp" "int middle(); int main(){return middle()!=42;}\n")
 file(APPEND "${root}/src/CMakeLists.txt" "include(\"${TIP_REPO_ROOT}/export_cpack.cmake\")\n")
 file(
@@ -7,45 +8,61 @@ file(
 set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
 add_library(tip_leaf SHARED lib.cpp)
 add_library(tip_middle SHARED middle.cpp)
-target_link_libraries(tip_middle PRIVATE tip_leaf)
-# Transitive targets without their own installation rule need the loader path at link time.
-set_property(TARGET tip_middle PROPERTY BUILD_WITH_INSTALL_RPATH ON)
-if(CHECK_UNCONFIGURED)
-  set_property(TARGET tip_middle PROPERTY INSTALL_RPATH "")
-elseif(APPLE)
-  set_property(TARGET tip_middle PROPERTY INSTALL_RPATH "@loader_path")
-elseif(UNIX)
-  set_property(TARGET tip_middle PROPERTY INSTALL_RPATH "$ORIGIN")
+add_library(bridge INTERFACE IMPORTED)
+target_link_libraries(bridge INTERFACE tip_leaf)
+target_link_libraries(tip_middle PRIVATE bridge)
+if(UNIX)
+  set_property(TARGET tip_middle PROPERTY LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/private")
 endif()
 
 add_executable(app app.cpp)
-target_link_libraries(app PRIVATE tip_middle)
-target_install_package(app RUNTIME_DEPENDENCY_COMPONENT Deploy)
-target_install_package(app EXPORT_NAME Other RUNTIME_DEPENDENCY_COMPONENT Second)
-export_cpack(GENERATORS TGZ)
-]=])
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${root}/src" -B "${build}" ${generator} -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_BINDIR=bin
-                ERROR_VARIABLE messages COMMAND_ERROR_IS_FATAL ANY)
-if(messages MATCHES "omits manual install components")
-  message(FATAL_ERROR "Deployment components should be opt-in: ${messages}")
+add_library(wrapper STATIC wrapper.cpp)
+target_link_libraries(wrapper INTERFACE tip_middle)
+target_link_libraries(app PRIVATE wrapper)
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/app-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:app>")
+
+if(scenario STREQUAL "implicit")
+  export_cpack(GENERATORS TGZ)
+elseif(scenario STREQUAL "mixed")
+  export_cpack(GENERATORS TGZ COMPONENTS Deploy Runtime)
+else()
+  export_cpack(GENERATORS TGZ COMPONENTS Deploy ADDITIONAL_CPACK_VARS CPACK_SET_DESTDIR OFF)
 endif()
-run("${CMAKE_COMMAND}" --build "${build}" --config Release)
-foreach(component IN ITEMS Deploy Second)
-  set(prefix "${root}/stage-${component}")
-  run("${CMAKE_COMMAND}"
-      --install
-      "${build}"
-      --prefix
-      "${prefix}"
-      --config
-      Release
-      --component
-      "${component}")
-  file(RENAME "${prefix}" "${root}/moved-${component}")
+
+target_deploy_package(app COMPONENT Deploy)
+if(scenario STREQUAL "collision")
+  target_install_package(tip_leaf COMPONENT Deploy)
+elseif(scenario STREQUAL "manual")
+  install(FILES lib.cpp DESTINATION share COMPONENT Deploy)
+elseif(scenario STREQUAL "duplicate")
+  target_deploy_package(app COMPONENT Deploy)
+elseif(scenario STREQUAL "regular")
+  target_install_package(app)
+  set(CMAKE_INSTALL_LIBDIR private/lib)
+  target_deploy_package(app COMPONENT Second)
+endif()
+]=])
+
+function(check_invalid scenario expected)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${root}/src" -B "${root}/${scenario}" ${generator} "-Dscenario=${scenario}"
+    RESULT_VARIABLE status
+    ERROR_VARIABLE message)
+  if(status EQUAL 0 OR NOT message MATCHES "${expected}")
+    message(FATAL_ERROR "Unexpected result for ${scenario}: ${message}")
+  endif()
+endfunction()
+check_invalid(implicit "Select COMPONENTS explicitly")
+check_invalid(mixed "alone to avoid duplicate")
+check_invalid(collision "conflicts with an ordinary")
+check_invalid(manual "conflicts with an ordinary")
+check_invalid(duplicate "Duplicate deployment")
+
+function(check_payload directory)
   file(
     GLOB_RECURSE payload
-    RELATIVE "${root}/moved-${component}"
-    "${root}/moved-${component}/*")
+    RELATIVE "${directory}"
+    "${directory}/*")
   list(LENGTH payload count)
   if(NOT count EQUAL 3)
     message(FATAL_ERROR "Expected one executable and two shared libraries, got ${payload}")
@@ -53,25 +70,144 @@ foreach(component IN ITEMS Deploy Second)
   if(WIN32)
     set(suffix ".exe")
   endif()
-  run("${CMAKE_COMMAND}" -E env --unset=LD_LIBRARY_PATH --unset=DYLD_LIBRARY_PATH "${root}/moved-${component}/bin/app${suffix}")
+  run("${CMAKE_COMMAND}" -E env --unset=LD_LIBRARY_PATH --unset=DYLD_LIBRARY_PATH "${directory}/bin/app${suffix}")
+endfunction()
+
+foreach(scenario IN ITEMS standalone regular)
+  set(build "${root}/build-${scenario}")
+  set(prefix "${root}/stage-${scenario}")
+  run("${CMAKE_COMMAND}"
+      -S
+      "${root}/src"
+      -B
+      "${build}"
+      ${generator}
+      "-Dscenario=${scenario}"
+      -DCMAKE_BUILD_TYPE=Release
+      -DCMAKE_INSTALL_LIBDIR=lib
+      -DCMAKE_INSTALL_BINDIR=bin)
+  run("${CMAKE_COMMAND}" --build "${build}" --config Release)
+  file(READ "${build}/app-Release.txt" app)
+  run("${app}")
+
+  run("${CMAKE_COMMAND}"
+      --install
+      "${build}"
+      --config
+      Release
+      --prefix
+      "${prefix}"
+      --component
+      Deploy)
+  if(scenario STREQUAL "regular")
+    run("${CMAKE_COMMAND}"
+        --install
+        "${build}"
+        --config
+        Release
+        --prefix
+        "${root}/second"
+        --component
+        Second)
+  endif()
+  run("${CMAKE_COMMAND}"
+      --install
+      "${build}"
+      --config
+      Release
+      --prefix
+      "${root}/ordinary-${scenario}")
+  file(GLOB_RECURSE extras "${root}/ordinary-${scenario}/*tip_leaf*" "${root}/ordinary-${scenario}/*tip_middle*")
+  if(extras)
+    message(FATAL_ERROR "Unexpected deployment artifacts: ${extras}")
+  endif()
+
+  set(packages "${root}/packages-${scenario}")
+  run("${CMAKE_CPACK_COMMAND}"
+      --config
+      "${build}/CPackConfig.cmake"
+      -C
+      Release
+      -B
+      "${packages}")
+  file(GLOB archives "${packages}/*.tar.gz")
+  list(LENGTH archives count)
+  if(NOT count EQUAL 1)
+    message(FATAL_ERROR "Expected one deployment archive: ${archives}")
+  endif()
+
+  # Neither the install nor the archive may rely on the original build directory.
+  file(RENAME "${build}" "${build}-hidden")
+  file(RENAME "${prefix}" "${prefix}-moved")
+  check_payload("${prefix}-moved")
+  if(scenario STREQUAL "regular")
+    check_payload("${root}/second")
+  endif()
+  file(ARCHIVE_EXTRACT INPUT "${archives}" DESTINATION "${prefix}-extracted")
+  check_payload("${prefix}-extracted")
 endforeach()
 
-# EXCLUDE_FROM_ALL keeps the ordinary package free of deployment-only libraries.
+# A provider built in a separate project is outside the deployment boundary.
+file(
+  WRITE "${root}/provider/CMakeLists.txt"
+  [=[
+cmake_minimum_required(VERSION 4.5)
+project(provider LANGUAGES CXX)
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+add_library(external SHARED ../src/lib.cpp)
+install(TARGETS external EXPORT provider)
+install(EXPORT provider FILE ProviderConfig.cmake DESTINATION cmake)
+]=])
+run("${CMAKE_COMMAND}"
+    -S
+    "${root}/provider"
+    -B
+    "${root}/provider-build"
+    ${generator}
+    -DCMAKE_BUILD_TYPE=Release)
+run("${CMAKE_COMMAND}" --build "${root}/provider-build" --config Release)
 run("${CMAKE_COMMAND}"
     --install
-    "${build}"
+    "${root}/provider-build"
     --config
     Release
     --prefix
-    "${root}/ordinary")
-file(GLOB_RECURSE extras "${root}/ordinary/*tip_leaf*" "${root}/ordinary/*tip_middle*")
-if(extras)
-  message(FATAL_ERROR "Unexpected deployment artifacts: ${extras}")
-endif()
+    "${root}/sdk")
 
-if(UNIX)
-  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${root}/src" -B "${root}/warning" ${generator} -DCHECK_UNCONFIGURED=ON ERROR_VARIABLE diagnostic COMMAND_ERROR_IS_FATAL ANY)
-  if(NOT diagnostic MATCHES "BUILD_WITH_INSTALL_RPATH")
-    message(FATAL_ERROR "Missing private library deployment warning: ${diagnostic}")
-  endif()
+file(WRITE "${root}/client/CMakeLists.txt" "cmake_minimum_required(VERSION 4.5)\nproject(client LANGUAGES CXX)\ninclude(\"${TIP_REPO_ROOT}/target_install_package.cmake\")\n")
+file(
+  APPEND "${root}/client/CMakeLists.txt"
+  [=[
+find_package(Provider CONFIG REQUIRED)
+add_library(api INTERFACE)
+target_link_libraries(api INTERFACE external)
+add_executable(client main.cpp)
+target_link_libraries(client PRIVATE api)
+target_deploy_package(client COMPONENT Client)
+]=])
+file(WRITE "${root}/client/main.cpp" "int value(); int main(){return value()!=42;}\n")
+run("${CMAKE_COMMAND}"
+    -S
+    "${root}/client"
+    -B
+    "${root}/client-build"
+    ${generator}
+    -DCMAKE_BUILD_TYPE=Release
+    "-DProvider_DIR=${root}/sdk/cmake")
+run("${CMAKE_COMMAND}" --build "${root}/client-build" --config Release)
+run("${CMAKE_COMMAND}"
+    --install
+    "${root}/client-build"
+    --config
+    Release
+    --component
+    Client
+    --prefix
+    "${root}/client-stage")
+file(
+  GLOB_RECURSE files
+  RELATIVE "${root}/client-stage"
+  "${root}/client-stage/*")
+if(NOT files STREQUAL "bin/client" AND NOT files STREQUAL "bin/client.exe")
+  message(FATAL_ERROR "Unexpected imported provider payload: ${files}")
 endif()

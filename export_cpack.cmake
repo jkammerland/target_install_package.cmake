@@ -1368,6 +1368,21 @@ function(_execute_deferred_cpack_config)
     endforeach()
   endif()
 
+  # Deployment duplicates the executable in a separate payload. Require an
+  # explicit choice so the default runtime archive cannot mask missing libraries.
+  get_property(deployments GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
+  if(deployments)
+    _tip_finalize_deployments()
+    if(NOT _tip_components_explicit)
+      message(FATAL_ERROR "Select COMPONENTS explicitly for CPack. Choose one deployment (${deployments}) or ordinary components.")
+    endif()
+    foreach(deployment IN LISTS deployments)
+      if(deployment IN_LIST ARG_COMPONENTS AND NOT "${ARG_COMPONENTS}" STREQUAL "${deployment}")
+        message(FATAL_ERROR "Package deployment component '${deployment}' alone to avoid duplicate runtime files.")
+      endif()
+    endforeach()
+  endif()
+
   # Registered components define the automatic package set. Manual install rules
   # are discoverable after export finalization, but must not silently disappear.
   get_cmake_property(_tip_install_components COMPONENTS)
@@ -1376,9 +1391,7 @@ function(_execute_deferred_cpack_config)
     if(detected_components)
       set(ARG_COMPONENTS "${detected_components}")
       set(_tip_omitted_components "${_tip_install_components}")
-      # Deployment rules are explicitly selected alternatives to the regular runtime payload.
-      get_property(_tip_deployment_components GLOBAL PROPERTY _TIP_DEPLOYMENT_COMPONENTS)
-      list(REMOVE_ITEM _tip_omitted_components ${ARG_COMPONENTS} ${_tip_deployment_components})
+      list(REMOVE_ITEM _tip_omitted_components ${ARG_COMPONENTS})
       if(_tip_omitted_components)
         project_log(WARNING "export_cpack() omits manual install components: ${_tip_omitted_components}. Use COMPONENTS to explicitly select all components to package.")
       endif()
