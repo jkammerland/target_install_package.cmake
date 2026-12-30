@@ -65,6 +65,7 @@ endif()
 #     CMAKE_CONFIG_DESTINATION <config_dest>
 #     COMPONENT <component>
 #     DEBUG_POSTFIX <postfix>
+#     RUNTIME_DEPENDENCY_COMPONENT <name>
 #     ADDITIONAL_FILES <files...>
 #     ADDITIONAL_FILES_BUILD_DEPENDS <targets-or-files...>
 #     ADDITIONAL_FILES_DESTINATION <dest>
@@ -1261,6 +1262,7 @@ endfunction()
 #     CMAKE_CONFIG_DESTINATION <config_dest>
 #     COMPONENT <component>
 #     DEBUG_POSTFIX <postfix>
+#     RUNTIME_DEPENDENCY_COMPONENT <name>
 #     ADDITIONAL_FILES <files...>
 #     ADDITIONAL_FILES_BUILD_DEPENDS <targets-or-files...>
 #     ADDITIONAL_FILES_DESTINATION <dest>
@@ -1368,6 +1370,7 @@ function(target_prepare_package _tip_target_name)
       COMPONENT
       DEBUG_POSTFIX
       ADDITIONAL_FILES_DESTINATION
+      RUNTIME_DEPENDENCY_COMPONENT
       LAYOUT
       CPS_PACKAGE_NAME
       CPS_PROJECT
@@ -1458,6 +1461,19 @@ function(target_prepare_package _tip_target_name)
   # Check if target exists
   if(NOT TARGET ${TARGET_NAME})
     project_log(FATAL_ERROR "Target '${TARGET_NAME}' does not exist.")
+  endif()
+
+  if(DEFINED ARG_RUNTIME_DEPENDENCY_COMPONENT)
+    get_target_property(kind ${TARGET_NAME} TYPE)
+    get_target_property(bundle ${TARGET_NAME} MACOSX_BUNDLE)
+    if(CMAKE_VERSION VERSION_LESS 4.5
+       OR NOT kind STREQUAL "EXECUTABLE"
+       OR bundle)
+      project_log(FATAL_ERROR "RUNTIME_DEPENDENCY_COMPONENT requires a non-bundle executable and CMake 4.5 or newer.")
+    endif()
+    if("${ARG_RUNTIME_DEPENDENCY_COMPONENT}" STREQUAL "")
+      project_log(FATAL_ERROR "RUNTIME_DEPENDENCY_COMPONENT requires a component name.")
+    endif()
   endif()
 
   # Validate additional targets
@@ -2082,6 +2098,10 @@ function(target_prepare_package _tip_target_name)
   endif()
 
   # Store lists
+  if(DEFINED ARG_RUNTIME_DEPENDENCY_COMPONENT)
+    _tip_store_export_property("${EXPORT_PROPERTY_PREFIX}" "${ARG_EXPORT_NAME}" "TARGET_${TARGET_NAME}_DEPLOY_COMPONENT" "${ARG_RUNTIME_DEPENDENCY_COMPONENT}" "deployment component")
+  endif()
+
   if(DEFINED ARG_ADDITIONAL_FILES_BUILD_DEPENDS)
     if(CMAKE_VERSION VERSION_LESS 4.5 OR NOT ARG_ADDITIONAL_FILES)
       project_log(FATAL_ERROR "ADDITIONAL_FILES_BUILD_DEPENDS requires CMake 4.5 or newer and ADDITIONAL_FILES.")
@@ -2579,6 +2599,32 @@ function(_tip_append_linked_install_rpaths_for_configuration OUT_VAR TARGET_NAME
             set_property(GLOBAL PROPERTY "_TIP_RPATH_UNRESOLVED_${_tip_warning_key}" TRUE)
           endif()
         endif()
+        # A loader's RUNPATH does not cover the dependencies of a private library.
+        if(TARGET "${_tip_link_target}"
+           AND _tip_dependency_type STREQUAL "SHARED_LIBRARY"
+           AND NOT _tip_exports)
+          get_property(deploy_component GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_DEPLOY_COMPONENT")
+          if(NOT "${deploy_component}" STREQUAL "")
+            get_target_property(link_type "${_tip_link_target}" TYPE)
+            get_target_property(imported "${_tip_dependency}" IMPORTED)
+            get_target_property(link_imported "${_tip_link_target}" IMPORTED)
+            get_target_property(loader_path "${_tip_dependency}" INSTALL_RPATH)
+            get_property(
+              warned
+              TARGET "${_tip_dependency}"
+              PROPERTY _TIP_DEPLOY_WARNED)
+            if(link_type STREQUAL "SHARED_LIBRARY"
+               AND NOT imported
+               AND NOT link_imported
+               AND NOT loader_path
+               AND NOT warned)
+              project_log(WARNING
+                          "Deployment of '${TARGET_NAME}': private library '${_tip_dependency}' has no INSTALL_RPATH for '${_tip_link_target}'. Check sibling lookup and BUILD_WITH_INSTALL_RPATH.")
+              set_property(TARGET "${_tip_dependency}" PROPERTY _TIP_DEPLOY_WARNED TRUE)
+            endif()
+          endif()
+        endif()
+
         if(TARGET "${_tip_link_target}")
           list(APPEND _tip_pending "${_tip_link_target}")
         endif()
@@ -3182,6 +3228,23 @@ function(finalize_package)
 
     # Execute single install with prefix-based component names
     install(${INSTALL_ARGS})
+
+    # CMake installs the executable again with its dependencies and forbids EXPORT here.
+    get_property(deployment GLOBAL PROPERTY "${EXPORT_PROPERTY_PREFIX}_TARGET_${TARGET_NAME}_DEPLOY_COMPONENT")
+    if(NOT "${deployment}" STREQUAL "")
+      if(deployment STREQUAL TARGET_RUNTIME_COMP OR deployment STREQUAL TARGET_DEV_COMP)
+        project_log(FATAL_ERROR "RUNTIME_DEPENDENCY_COMPONENT must be distinct from the runtime and development components.")
+      endif()
+      set_property(GLOBAL APPEND PROPERTY _TIP_DEPLOYMENT_COMPONENTS "${deployment}")
+      install(
+        TARGETS ${TARGET_NAME} RUNTIME_DEPENDENCY_TARGETS
+        RUNTIME DESTINATION "${_tip_cfgdir}${CMAKE_INSTALL_BINDIR}"
+                COMPONENT "${deployment}"
+                EXCLUDE_FROM_ALL
+        LIBRARY DESTINATION "${_tip_cfgdir}${CMAKE_INSTALL_LIBDIR}"
+                COMPONENT "${deployment}"
+                EXCLUDE_FROM_ALL NAMELINK_SKIP)
+    endif()
 
     _tip_install_additional_files("${EXPORT_PROPERTY_PREFIX}" "${TARGET_NAME}" "${TARGET_DEV_COMPONENT_ARGS}")
   endforeach()
