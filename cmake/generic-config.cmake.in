@@ -14,7 +14,7 @@ endif()
 @PACKAGE_INCLUDE_ON_FIND_PACKAGE@
 
 # Map consumer build configurations to installed ones before importing targets.
-# Prefer an exact imported config first and only fall back to Release when the
+# Prefer an exact imported config first and fall back to Release or an unconfigured build when the
 # package was not installed with RelWithDebInfo or MinSizeRel artifacts.
 # CMake uses these variables only to initialize imported targets as they are
 # created, so restore the caller's state after loading this package.
@@ -23,7 +23,7 @@ if(DEFINED CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO)
   set(_tip_restore_relwithdebinfo_map TRUE)
   set(_tip_saved_relwithdebinfo_map "${CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO}")
 else()
-  set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release")
+  set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release;NOCONFIG")
 endif()
 
 set(_tip_restore_minsizerel_map FALSE)
@@ -31,7 +31,7 @@ if(DEFINED CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL)
   set(_tip_restore_minsizerel_map TRUE)
   set(_tip_saved_minsizerel_map "${CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL}")
 else()
-  set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL "MinSizeRel;Release")
+  set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL "MinSizeRel;Release;NOCONFIG")
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/@ARG_EXPORT_NAME@Targets.cmake")
